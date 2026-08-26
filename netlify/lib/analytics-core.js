@@ -13,6 +13,7 @@ const EVENT_TYPES = new Set([
   "time_on_page",
 ]);
 
+// Kept as a Lambda-shaped core so it can be unit-tested independently of Netlify's runtime.
 exports.handler = async function handler(event, context) {
   try {
     if (event.httpMethod === "OPTIONS") {

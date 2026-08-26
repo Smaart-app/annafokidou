@@ -18,7 +18,8 @@ The function receives a short update while a visible visit is active, but stores
 ## Files
 
 - `analytics-client.js` sends quiet browser events.
-- `netlify/functions/analytics.js` receives events and returns private summaries.
+- `netlify/functions/analytics.mjs` uses the modern Netlify request/context API so full geo data, including city when available, reaches the analytics core.
+- `netlify/lib/analytics-core.js` stores visits and returns private summaries.
 - `dashboard/analytics.html` shows the private dashboard.
 - `netlify.toml` tells Netlify where the static site and functions live.
 

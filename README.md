@@ -6,7 +6,8 @@ Static portfolio site with a quiet, private analytics MVP.
 
 - `index.html` is the portfolio page.
 - `analytics-client.js` tracks lightweight portfolio events.
-- `netlify/functions/analytics.js` receives analytics events and returns dashboard summaries.
+- `netlify/functions/analytics.mjs` receives analytics requests through Netlify's modern geo-aware context.
+- `netlify/lib/analytics-core.js` stores analytics visits and returns dashboard summaries.
 - `dashboard/analytics.html` is the private analytics dashboard.
 - `netlify.toml` configures Netlify static publishing and serverless functions.
 
