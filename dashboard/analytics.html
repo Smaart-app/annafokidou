@@ -41,7 +41,7 @@
     h2 { margin-bottom: 14px; color: var(--muted); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
 
     .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-    input, select, button {
+    input, button {
       min-height: 42px;
       border: 1px solid var(--line);
       border-radius: 8px;
@@ -51,15 +51,53 @@
       font: inherit;
     }
     button { cursor: pointer; background: var(--paper); color: var(--ink); font-weight: 700; }
-    select { color-scheme: dark; }
-    select option {
+    .date-range { position: relative; min-width: 142px; }
+    .date-range-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
       background: #1d1f21;
       color: var(--paper);
+      font-weight: 400;
     }
-    select option:checked {
-      background: var(--gold);
-      color: var(--ink);
+    .date-range-toggle::after {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: translateY(-2px) rotate(45deg);
+      transition: transform .16s ease;
     }
+    .date-range-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+    .date-range-menu {
+      position: absolute;
+      z-index: 20;
+      top: calc(100% + 6px);
+      right: 0;
+      width: 100%;
+      padding: 6px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #1d1f21;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, .38);
+    }
+    .date-range-menu[hidden] { display: none; }
+    .date-range-option {
+      width: 100%;
+      min-height: 38px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--paper);
+      text-align: left;
+      font-weight: 400;
+    }
+    .date-range-option:hover,
+    .date-range-option:focus-visible { background: rgba(247, 242, 234, .1); outline: none; }
+    .date-range-option[aria-selected="true"] { background: var(--gold); color: var(--ink); }
     .status { min-height: 22px; margin-top: 12px; color: var(--muted); }
 
     .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 26px 0 14px; }
@@ -94,7 +132,7 @@
     @media (max-width: 680px) {
       header { display: grid; align-items: start; }
       .controls { justify-content: stretch; }
-      input, select, button { width: 100%; }
+      input, button, .date-range { width: 100%; }
       .stats, .grid { grid-template-columns: 1fr 1fr; }
       .panel { grid-column: 1 / -1; }
       .stat strong { font-size: 25px; }
@@ -110,11 +148,17 @@
       </div>
       <form class="controls" id="controls">
         <input id="token" type="password" placeholder="Dashboard token" autocomplete="current-password" />
-        <select id="days" aria-label="Date range">
-          <option value="7">7 days</option>
-          <option value="30" selected>30 days</option>
-          <option value="90">90 days</option>
-        </select>
+        <div class="date-range" id="dateRange">
+          <input id="days" type="hidden" value="30" />
+          <button class="date-range-toggle" id="dateRangeToggle" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span id="dateRangeLabel">30 days</span>
+          </button>
+          <div class="date-range-menu" id="dateRangeMenu" role="listbox" aria-label="Date range" hidden>
+            <button class="date-range-option" type="button" role="option" data-value="7" aria-selected="false">7 days</button>
+            <button class="date-range-option" type="button" role="option" data-value="30" aria-selected="true">30 days</button>
+            <button class="date-range-option" type="button" role="option" data-value="90" aria-selected="false">90 days</button>
+          </div>
+        </div>
         <button type="submit">Load</button>
       </form>
     </header>
@@ -145,6 +189,64 @@
     const status = document.getElementById("status");
     const tokenInput = document.getElementById("token");
     const daysInput = document.getElementById("days");
+    const dateRange = document.getElementById("dateRange");
+    const dateRangeToggle = document.getElementById("dateRangeToggle");
+    const dateRangeLabel = document.getElementById("dateRangeLabel");
+    const dateRangeMenu = document.getElementById("dateRangeMenu");
+    const dateRangeOptions = [...dateRangeMenu.querySelectorAll("[role='option']")];
+
+    function setDateRange(option) {
+      daysInput.value = option.dataset.value;
+      dateRangeLabel.textContent = option.textContent;
+      dateRangeOptions.forEach((item) => item.setAttribute("aria-selected", String(item === option)));
+      closeDateRange();
+      dateRangeToggle.focus();
+    }
+
+    function openDateRange() {
+      dateRangeMenu.hidden = false;
+      dateRangeToggle.setAttribute("aria-expanded", "true");
+    }
+
+    function closeDateRange() {
+      dateRangeMenu.hidden = true;
+      dateRangeToggle.setAttribute("aria-expanded", "false");
+    }
+
+    dateRangeToggle.addEventListener("click", () => {
+      if (dateRangeMenu.hidden) {
+        openDateRange();
+      } else {
+        closeDateRange();
+      }
+    });
+
+    dateRangeToggle.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      openDateRange();
+      const selected = dateRangeOptions.find((item) => item.getAttribute("aria-selected") === "true");
+      selected?.focus();
+    });
+
+    dateRangeOptions.forEach((option) => option.addEventListener("click", () => setDateRange(option)));
+    dateRangeMenu.addEventListener("keydown", (event) => {
+      const currentIndex = dateRangeOptions.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDateRange();
+        dateRangeToggle.focus();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const direction = event.key === "ArrowDown" ? 1 : -1;
+        const nextIndex = (currentIndex + direction + dateRangeOptions.length) % dateRangeOptions.length;
+        dateRangeOptions[nextIndex].focus();
+      }
+    });
+
+    document.addEventListener("click", (event) => {
+      if (!dateRange.contains(event.target)) closeDateRange();
+    });
 
     tokenInput.value = localStorage.getItem("af_dashboard_token") || "";
     controls.addEventListener("submit", async (event) => {
