@@ -1,6 +1,8 @@
 import analyticsCore from "../lib/analytics-core.js";
+import { getStore } from "@netlify/blobs";
 
-const { handler } = analyticsCore;
+const { handler, configureAnalyticsStore } = analyticsCore;
+configureAnalyticsStore(getStore);
 
 export default async function analytics(request, context) {
   const url = new URL(request.url);

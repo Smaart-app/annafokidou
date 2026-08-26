@@ -12,6 +12,11 @@ const EVENT_TYPES = new Set([
   "scroll_depth",
   "time_on_page",
 ]);
+let configuredGetStore = null;
+
+exports.configureAnalyticsStore = function configureAnalyticsStore(getStore) {
+  configuredGetStore = getStore;
+};
 
 // Kept as a Lambda-shaped core so it can be unit-tested independently of Netlify's runtime.
 exports.handler = async function handler(event, context) {
@@ -158,7 +163,7 @@ function createAnalyticsStore() {
 }
 
 function getAnalyticsStore() {
-  const { getStore } = require("@netlify/blobs");
+  const getStore = configuredGetStore || require("@netlify/blobs").getStore;
   const siteID = process.env.NETLIFY_SITE_ID || process.env.SITE_ID || "";
   const token = process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN || "";
 

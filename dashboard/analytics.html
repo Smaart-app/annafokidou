@@ -51,6 +51,15 @@
       font: inherit;
     }
     button { cursor: pointer; background: var(--paper); color: var(--ink); font-weight: 700; }
+    select { color-scheme: dark; }
+    select option {
+      background: #1d1f21;
+      color: var(--paper);
+    }
+    select option:checked {
+      background: var(--gold);
+      color: var(--ink);
+    }
     .status { min-height: 22px; margin-top: 12px; color: var(--muted); }
 
     .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 26px 0 14px; }
