@@ -2,15 +2,18 @@
 
 ## What is tracked
 
-- Page views
+- One consolidated record per visit (updates overwrite the same record)
+- A random anonymous browser id stored in `localStorage`
 - Referrer domain and UTM fields
-- Country and region when available from Netlify geo data
-- Email, LinkedIn and CV clicks
-- Project link clicks
-- Scroll depth at 25%, 50%, 75%, 90% and 100%
-- Approximate time on page via heartbeat and page-hide events
+- Country, region and city when available from Netlify geo data
+- Device category, browser and operating-system category (the raw user-agent is not stored)
+- Sections viewed and external portfolio links opened
+- Maximum scroll depth
+- Active foreground time; hidden tabs do not add time
 
-The browser script does not use cookies. It creates an anonymous per-tab session id in `sessionStorage` and does not intentionally collect names, emails or IP addresses. Country and region are collected only when Netlify makes geo data available to the function.
+The browser script does not use cookies. It creates a random browser id and a visit id in `localStorage`; a new visit starts after 30 minutes without a visit update. It does not intentionally collect names, emails or IP addresses. Location is approximate and is collected only when Netlify makes geo data available to the function. A browser id identifies a browser profile, not a person or a physical device, and changes if site data is cleared or a private window is used.
+
+The function receives a short update while a visible visit is active, but stores it at the same `visits/YYYY-MM-DD/VISIT_ID.json` key. The dashboard therefore shows one row with the latest duration instead of a new row for every heartbeat. Historical event-format data remains readable for aggregate totals.
 
 ## Files
 

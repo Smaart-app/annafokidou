@@ -5,6 +5,7 @@ const MAX_BODY_BYTES = 20 * 1024;
 const SUMMARY_EVENT_LIMIT = 1200;
 const BLOB_READ_CONCURRENCY = 20;
 const EVENT_TYPES = new Set([
+  "visit_update",
   "page_view",
   "contact_click",
   "project_click",
@@ -52,9 +53,20 @@ async function saveEvent(event, context) {
   }
 
   const now = new Date();
-  const clean = sanitizeEvent(input, event, now, context);
   const store = createAnalyticsStore();
   if (store.error) return store.error;
+
+  if (input.eventType === "visit_update") {
+    const cleanVisit = sanitizeVisit(input, event, now, context);
+    if (!cleanVisit.visitId) return respond(400, { error: "Invalid visit" });
+
+    const visitDay = cleanVisit.startedAt.slice(0, 10) || now.toISOString().slice(0, 10);
+    const visitKey = `visits/${visitDay}/${cleanVisit.visitId}.json`;
+    await store.value.setJSON(visitKey, cleanVisit);
+    return respond(202, { ok: true });
+  }
+
+  const clean = sanitizeEvent(input, event, now, context);
 
   const day = now.toISOString().slice(0, 10);
   const key = `events/${day}/${clean.id}.json`;
@@ -76,17 +88,26 @@ async function getSummary(event) {
   const store = createAnalyticsStore();
   if (store.error) return store.error;
 
-  const listedByDay = await Promise.all(
-    datePrefixes(days).map((prefix) => store.value.list({ prefix }).catch(() => ({ blobs: [] })))
-  );
-  const keys = listedByDay
+  const [listedEventsByDay, listedVisitsByDay] = await Promise.all([
+    Promise.all(datePrefixes(days, "events").map((prefix) => store.value.list({ prefix }).catch(() => ({ blobs: [] })))),
+    Promise.all(datePrefixes(days, "visits").map((prefix) => store.value.list({ prefix }).catch(() => ({ blobs: [] })))),
+  ]);
+  const eventKeys = listedEventsByDay
     .flatMap((listed) => listed.blobs || [])
     .map((blob) => blob.key)
     .filter(Boolean)
     .slice(0, SUMMARY_EVENT_LIMIT);
-  const events = await readEventBlobs(store.value, keys);
+  const visitKeys = listedVisitsByDay
+    .flatMap((listed) => listed.blobs || [])
+    .map((blob) => blob.key)
+    .filter(Boolean)
+    .slice(0, SUMMARY_EVENT_LIMIT);
+  const [events, visits] = await Promise.all([
+    readEventBlobs(store.value, eventKeys),
+    readVisitBlobs(store.value, visitKeys),
+  ]);
 
-  return respond(200, summarize(events, days));
+  return respond(200, summarize(events, visits, days));
 }
 
 async function readEventBlobs(store, keys) {
@@ -101,6 +122,20 @@ async function readEventBlobs(store, keys) {
   }
 
   return events;
+}
+
+async function readVisitBlobs(store, keys) {
+  const visits = [];
+
+  for (let index = 0; index < keys.length; index += BLOB_READ_CONCURRENCY) {
+    const batch = keys.slice(index, index + BLOB_READ_CONCURRENCY);
+    const items = await Promise.all(batch.map((key) => store.get(key, { type: "json" }).catch(() => null)));
+    items.forEach((item) => {
+      if (item && item.recordType === "visit") visits.push(item);
+    });
+  }
+
+  return visits;
 }
 
 function createAnalyticsStore() {
@@ -135,6 +170,52 @@ function getAnalyticsStore() {
   }
 
   return getStore(STORE_NAME);
+}
+
+function sanitizeVisit(input, requestEvent, now, context) {
+  const visit = input.visit || {};
+  const entry = visit.entry || {};
+  const geo = getGeo(requestEvent, context);
+  const userAgent = getHeader(requestEvent.headers || {}, "user-agent");
+  const device = parseDevice(userAgent, Boolean(visit.mobileHint));
+
+  return {
+    recordType: "visit",
+    visitId: cleanIdentifier(visit.id, 80),
+    browserId: cleanIdentifier(visit.browserId, 80),
+    startedAt: validDate(visit.startedAt) || now.toISOString(),
+    lastSeenAt: validDate(visit.lastSeenAt) || now.toISOString(),
+    endedAt: validDate(visit.endedAt),
+    updatedAt: now.toISOString(),
+    activeSeconds: clampNumber(visit.activeSeconds, 0, 86400, 0),
+    maximumScrollDepth: clampNumber(visit.maximumScrollDepth, 0, 100, 0),
+    entry: {
+      path: cleanString(entry.path, 240) || "/",
+      title: cleanString(entry.title, 180),
+      referrer: cleanReferrer(entry.referrer),
+      utm: {
+        source: cleanString(entry.utm?.source, 80),
+        medium: cleanString(entry.utm?.medium, 80),
+        campaign: cleanString(entry.utm?.campaign, 120),
+        content: cleanString(entry.utm?.content, 120),
+        term: cleanString(entry.utm?.term, 120),
+      },
+    },
+    pages: cleanStringArray(visit.pages, 24, 240),
+    sections: cleanStringArray(visit.sections, 24, 80),
+    outboundLinks: cleanStringArray(visit.outboundLinks, 24, 240),
+    viewport: {
+      width: clampNumber(visit.viewport?.width, 0, 10000, 0),
+      height: clampNumber(visit.viewport?.height, 0, 10000, 0),
+    },
+    screen: {
+      width: clampNumber(visit.screen?.width, 0, 10000, 0),
+      height: clampNumber(visit.screen?.height, 0, 10000, 0),
+    },
+    language: cleanString(visit.language, 24),
+    device,
+    geo,
+  };
 }
 
 function sanitizeEvent(input, requestEvent, now, context) {
@@ -177,41 +258,91 @@ function sanitizeEvent(input, requestEvent, now, context) {
   };
 }
 
-function summarize(events, days) {
+function summarize(events, visits, days) {
   const cleanEvents = events.filter(
     (item) => item && typeof item === "object" && item.eventType !== "project_open"
   );
   const pageViews = cleanEvents.filter((item) => item.eventType === "page_view");
-  const sessions = new Set(cleanEvents.map((item) => cleanString(item.sessionId, 80)).filter(Boolean));
+  const legacySessions = new Set(cleanEvents.map((item) => cleanString(item.sessionId, 80)).filter(Boolean));
   const contactClicks = cleanEvents.filter((item) => item.eventType === "contact_click");
   const projectClicks = cleanEvents.filter((item) => item.eventType === "project_click");
   const scrollEvents = cleanEvents.filter((item) => item.eventType === "scroll_depth");
   const timeEvents = cleanEvents.filter((item) => item.eventType === "time_on_page");
+  const cleanVisits = visits
+    .filter((item) => item && item.recordType === "visit" && item.visitId)
+    .sort((a, b) => new Date(b.lastSeenAt || 0) - new Date(a.lastSeenAt || 0));
+  const uniqueBrowsers = new Set(cleanVisits.map((item) => item.browserId).filter(Boolean));
+  const visitSources = cleanVisits.map(getVisitSource);
+  const legacyReferrers = pageViews.map((item) => item.referrer || "Direct");
+  const visitDurations = cleanVisits.map((item) => Number(item.activeSeconds) || 0);
+  const legacyAverageTime = averageLatestBySession(timeEvents);
+  const averageVisitTime = average(visitDurations);
+  const averageTime = averageVisitTime || legacyAverageTime;
+  const visitLinks = cleanVisits.flatMap((item) => item.outboundLinks || []);
+  const visitContactClicks = visitLinks.filter((value) => /email|linkedin|cv|gmail/i.test(value));
+  const visitProjectClicks = visitLinks.filter((value) => !/email|linkedin|cv|gmail/i.test(value));
 
   return {
     generatedAt: new Date().toISOString(),
     rangeDays: days,
     totals: {
       events: cleanEvents.length,
-      pageViews: pageViews.length,
-      sessions: sessions.size,
-      contactClicks: contactClicks.length,
-      projectClicks: projectClicks.length,
-      averageScrollDepth: average(scrollEvents.map((item) => eventDetails(item).depth)),
-      averageTimeOnPageSeconds: averageLatestBySession(timeEvents),
+      pageViews: cleanVisits.length + pageViews.length,
+      sessions: cleanVisits.length + legacySessions.size,
+      uniqueBrowsers: uniqueBrowsers.size,
+      contactClicks: contactClicks.length + visitContactClicks.length,
+      projectClicks: projectClicks.length + visitProjectClicks.length,
+      averageScrollDepth:
+        average(cleanVisits.map((item) => Number(item.maximumScrollDepth) || 0)) ||
+        average(scrollEvents.map((item) => eventDetails(item).depth)),
+      averageTimeOnPageSeconds: averageTime,
     },
-    referrers: topCounts(pageViews.map((item) => item.referrer || "Direct")),
+    referrers: topCounts([...visitSources, ...legacyReferrers]),
     utmSources: topCounts(pageViews.map((item) => item.utm?.source || "None")),
-    countries: topCounts(pageViews.map((item) => getEventCountry(item))),
+    countries: topCounts([
+      ...cleanVisits.map((item) => getEventCountry(item)),
+      ...pageViews.map((item) => getEventCountry(item)),
+    ]),
+    cities: topCounts(cleanVisits.map((item) => getVisitCity(item))),
     regions: topCounts(pageViews.map((item) => getEventRegion(item))),
-    contactClicks: topCounts(contactClicks.map((item) => eventDetails(item).destination || eventDetails(item).label)),
-    projectClicks: topCounts(projectClicks.map((item) => eventDetails(item).projectTitle || "Unknown project")),
-    daily: dailyCounts(cleanEvents),
+    devices: topCounts(cleanVisits.map((item) => item.device?.type || "Unknown")),
+    browsers: topCounts(cleanVisits.map((item) => item.device?.browser || "Unknown")),
+    operatingSystems: topCounts(cleanVisits.map((item) => item.device?.os || "Unknown")),
+    sections: topCounts(cleanVisits.flatMap((item) => item.sections || []).map(formatSection)),
+    outboundLinks: topCounts(visitLinks),
+    contactClicks: topCounts([
+      ...visitContactClicks,
+      ...contactClicks.map((item) => eventDetails(item).destination || eventDetails(item).label),
+    ]),
+    projectClicks: topCounts([
+      ...visitProjectClicks,
+      ...projectClicks.map((item) => eventDetails(item).projectTitle || "Unknown project"),
+    ]),
+    daily: combinedDailyCounts(cleanEvents, cleanVisits),
+    visits: cleanVisits.slice(0, 100),
     recent: cleanEvents
       .slice()
       .sort((a, b) => new Date(b.occurredAt || 0) - new Date(a.occurredAt || 0))
       .slice(0, 50),
   };
+}
+
+function getVisitSource(item) {
+  const utmSource = cleanString(item?.entry?.utm?.source, 80);
+  if (utmSource) return utmSource;
+  return cleanString(item?.entry?.referrer, 160) || "Direct";
+}
+
+function getVisitCity(item) {
+  const city = cleanString(item?.geo?.city, 80);
+  const country = getEventCountry(item);
+  if (city && country !== "Unknown") return `${city}, ${country}`;
+  return city || "Unknown";
+}
+
+function formatSection(value) {
+  const section = cleanString(value, 80);
+  return section ? section.charAt(0).toUpperCase() + section.slice(1) : "";
 }
 
 function getEventCountry(item) {
@@ -271,10 +402,20 @@ function getGeo(event, context) {
     80
   );
 
+  const city = cleanString(
+    netlifyGeo.city ||
+      contextGeo.city ||
+      getHeader(headers, "x-city") ||
+      getHeader(headers, "x-nf-city") ||
+      getHeader(headers, "x-vercel-ip-city"),
+    80
+  );
+
   return {
     countryCode,
     country,
     region,
+    city,
   };
 }
 
@@ -290,6 +431,7 @@ function parseGeoHeader(value) {
       countryCode: country.code || geo.countryCode || geo.country_code || "",
       country: country.name || geo.countryName || geo.country || "",
       region: subdivision.name || subdivision.code || geo.regionName || geo.region || "",
+      city: geo.city || "",
     };
   } catch (error) {
     return {};
@@ -328,6 +470,23 @@ function dailyCounts(events) {
   return Object.values(counts).sort((a, b) => a.date.localeCompare(b.date));
 }
 
+function combinedDailyCounts(events, visits) {
+  const counts = {};
+
+  dailyCounts(events).forEach((item) => {
+    counts[item.date] = { ...item };
+  });
+
+  visits.forEach((item) => {
+    const day = cleanString(item.startedAt, 40).slice(0, 10);
+    if (!day) return;
+    counts[day] = counts[day] || { date: day, pageViews: 0, events: 0 };
+    counts[day].pageViews += 1;
+  });
+
+  return Object.values(counts).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 function topCounts(values) {
   const counts = new Map();
   values
@@ -346,12 +505,50 @@ function average(values) {
   return Math.round(filtered.reduce((sum, value) => sum + value, 0) / filtered.length);
 }
 
-function datePrefixes(days) {
+function datePrefixes(days, root) {
   return Array.from({ length: days }, (_, index) => {
     const date = new Date();
     date.setUTCDate(date.getUTCDate() - index);
-    return `events/${date.toISOString().slice(0, 10)}/`;
+    return `${root}/${date.toISOString().slice(0, 10)}/`;
   });
+}
+
+function parseDevice(userAgent, mobileHint) {
+  const ua = String(userAgent || "");
+  const lower = ua.toLowerCase();
+  const isTablet = /ipad|tablet|kindle|silk/.test(lower) || (/android/.test(lower) && !/mobile/.test(lower));
+  const isMobile = mobileHint || /iphone|ipod|android.*mobile|windows phone/.test(lower);
+
+  let browser = "Other";
+  if (/edg\//.test(lower)) browser = "Edge";
+  else if (/opr\//.test(lower)) browser = "Opera";
+  else if (/samsungbrowser\//.test(lower)) browser = "Samsung Internet";
+  else if (/firefox\//.test(lower) || /fxios\//.test(lower)) browser = "Firefox";
+  else if (/chrome\//.test(lower) || /crios\//.test(lower)) browser = "Chrome";
+  else if (/safari\//.test(lower)) browser = "Safari";
+
+  let os = "Other";
+  if (/windows/.test(lower)) os = "Windows";
+  else if (/iphone|ipad|ipod/.test(lower)) os = "iOS / iPadOS";
+  else if (/android/.test(lower)) os = "Android";
+  else if (/mac os x|macintosh/.test(lower)) os = "macOS";
+  else if (/linux/.test(lower)) os = "Linux";
+
+  return {
+    type: isTablet ? "Tablet" : isMobile ? "Mobile" : "Desktop / Laptop",
+    browser,
+    os,
+  };
+}
+
+function cleanIdentifier(value, maxLength) {
+  const identifier = cleanString(value, maxLength);
+  return /^[a-zA-Z0-9-]+$/.test(identifier) ? identifier : "";
+}
+
+function cleanStringArray(value, maxItems, maxLength) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((item) => cleanString(item, maxLength)).filter(Boolean))].slice(0, maxItems);
 }
 
 function cleanReferrer(value) {

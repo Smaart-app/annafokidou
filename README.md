@@ -12,17 +12,15 @@ Static portfolio site with a quiet, private analytics MVP.
 
 ## Analytics MVP
 
-The analytics setup tracks:
+The analytics setup tracks one consolidated anonymous record per visit, including:
 
-- Page views
-- Referrer domain and UTM fields
-- Country and region when Netlify provides geo data
-- Email, LinkedIn and CV clicks
-- Project clicks
-- Scroll depth
-- Approximate time on page
+- anonymous browser and visit ids (no IP address is stored)
+- active foreground time and maximum scroll depth
+- country, region and city when Netlify provides them
+- device, browser and operating-system categories
+- referrer/UTM source, sections viewed and outbound portfolio links
 
-It does not use cookies. The browser creates an anonymous per-tab session id in `sessionStorage`.
+It does not use cookies. The browser creates random browser and visit ids in `localStorage`; the function repeatedly overwrites one visit record instead of creating a new event for every time update.
 
 ## Deploy Flow
 
@@ -76,7 +74,7 @@ For local dashboard testing, set `ANALYTICS_DASHBOARD_TOKEN` before running the 
 
 ## Privacy Note
 
-This is a simple portfolio analytics tool, not a full analytics platform. It is designed to collect only basic interaction signals and avoid intentionally collecting personal information. Country and region are stored only when Netlify provides them to the serverless function.
+This is a simple portfolio analytics tool, not a full analytics platform. It avoids names, emails, IP storage and fingerprinting. The random browser id identifies only a browser profile and can change when browser data is cleared or private browsing is used. Location is approximate and is stored only when Netlify provides it to the serverless function.
 
 Anyone with both the dashboard URL and the private token can view the dashboard, so keep the token private.
 
